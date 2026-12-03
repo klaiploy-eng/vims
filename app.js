@@ -9,10 +9,19 @@
 
 const CFG = Object.assign({
   API_URL: "", STATION_NAME: "สถานีตำรวจ", UNIT_NAME: "", DEFAULT_PROVINCE: "กรุงเทพมหานคร",
-  OVERDUE_DAYS: 30, LOGO: "assets/logo.png"
+  OVERDUE_DAYS: 30, LOGO: "assets/logo.png",
+  STATION_SHORT: "โนนแดง",                    // เติมในช่อง "สน./สภ. ......"
+  DEFAULT_AMPHOE: "โนนแดง",
+  TAMBONS: ["โนนแดง", "โนนตาเถร", "สำพะเนียง", "วังหิน", "ดอนยาวใหญ่"],
+  STORAGE_PLACE: "สถานีตำรวจภูธรโนนแดง"
 }, window.VIMS_CONFIG || {});
+// ข้อความยินยอมที่ต้องปรากฏในบันทึกการตรวจยึดทุกฉบับ (แก้ไขไม่ได้จากหน้าแอป)
+const CONSENT_TEXT = "อนึ่งในการตรวจยึดเก็บรักษาไว้ในครั้งนี้ ผู้ขับขี่ ผู้ครอบครองรถ เข้าใจข้อกฎหมาย และยินยอมให้ทำการตรวจยึดไว้เพื่อจะกระทำการเปลี่ยนแปลงให้ถูกต้องตามกฎหมาย โดยเจ้าพนักงานตำรวจมิได้บังคับ ขู่เข็ญ หรือทำร้ายผู้ใด หากมีท่อไอเสียที่ทำให้เกิดเสียงดังอื้ออึง จนเป็นเหตุให้เกิดความเดือดร้อนรำคาญแก่ประชาชนทั่วไป ผู้ขับขี่และครอบครองรถ สมัครใจยินยอมให้เจ้าพนักงานทำการตรวจยึดท่อไอเสียรถไว้ เพื่อมิให้เกิดการนำไปใช้กระทำการผิดกฎหมายอีก";
+const CONSENT_END = "อ่านให้ฟังรับว่าถูกต้อง และเข้าใจดีแล้ว จึงร่วมกันลงลายมือชื่อไว้เป็นหลักฐาน";
+// ช่องข้อมูลที่เพิ่มตามแบบฟอร์มบันทึกการตรวจยึดรถ
+const EXTRA_FIELDS = ["coOfficers", "locTambon", "locAmphoe", "locProvince", "storagePlace", "suspectIdCard", "suspectPhone", "addrNo", "addrMoo", "addrTambon", "addrAmphoe", "addrProvince"];
 const DEMO = !CFG.API_URL;
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.2.0";
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
@@ -85,6 +94,8 @@ function toast(msg, type = "") {
   const t = document.createElement("div"); t.className = "toast " + type; t.textContent = msg;
   $("#toast").appendChild(t); setTimeout(() => t.remove(), 3200);
 }
+function fmtIdCard(v) { const d = String(v || "").replace(/\D/g, ""); return d.length === 13 ? `${d[0]}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d[12]}` : v || ""; }
+function addrText(r) { return [r.addrNo && "บ้านเลขที่ " + r.addrNo, r.addrMoo && "หมู่ " + r.addrMoo, r.addrTambon && "ต." + r.addrTambon, r.addrAmphoe && "อ." + r.addrAmphoe, r.addrProvince && "จ." + r.addrProvince].filter(Boolean).join(" "); }
 function plateText(r) { return [r.plate, r.plateProvince].filter(Boolean).join(" "); }
 
 /* ------------------------------------------------------------------ */
@@ -170,7 +181,8 @@ const Demo = (() => {
         charge, chargeOther: "", note: "", photos: [],
         pjwNo: "", pjwDate: "", caseAction: "", fineAmount: "", caseNote: "", caseBy: "", caseAt: "",
         returned: false, returnPjwNo: "", returnPjwDate: "", returnTo: "", returnBy: "", returnAt: "",
-        cancelReason: "", cancelBy: "", cancelAt: ""
+        cancelReason: "", cancelBy: "", cancelAt: "",
+        sigSuspect: "", sigSuspectName: "", sigOfficer: "", sigRefused: false, sigRefuseReason: "", sigAt: "", sigBy: ""
       };
       r.suspectName = (r.suspectGender === "หญิง" ? "นางสาว" : "นาย") + r.suspectName.replace(/^นาย/, "");
       if (daysAgo > 0 || Math.random() < 0.5) {
@@ -212,6 +224,16 @@ const Demo = (() => {
   }
   const need = (u, ...roles) => { if (!roles.includes(u.role)) err("FORBIDDEN", "ไม่มีสิทธิ์ทำรายการนี้"); };
   const newToken = (u) => { const t = uuid() + uuid(); db.sessions[t] = { userId: u.id, createdAt: nowISO() }; return t; };
+  // ลายมือชื่อ: บันทึกได้ครั้งเดียว แก้ทับไม่ได้ (เพื่อความโปร่งใส)
+  function applySigs(u, r, d) {
+    const done = [];
+    const img = (data) => { const id = "S" + uuid().slice(0, 8); db.photos[id] = data; return id; };
+    if (d.sigSuspect && !r.sigSuspect && !r.sigRefused) { r.sigSuspect = img(d.sigSuspect); r.sigSuspectName = d.sigSuspectName || r.suspectName; done.push(`เจ้าของรถ/ผู้ถูกตรวจยึดลงนาม (${r.sigSuspectName})`); }
+    else if (d.sigRefused && !r.sigSuspect && !r.sigRefused) { r.sigRefused = true; r.sigRefuseReason = d.sigRefuseReason || ""; done.push("ผู้ถูกตรวจยึดไม่ยอมลงลายมือชื่อ" + (r.sigRefuseReason ? ": " + r.sigRefuseReason : "")); }
+    if (d.sigOfficer && !r.sigOfficer && u.id === r.officerId) { r.sigOfficer = img(d.sigOfficer); r.sigBy = fullName(u); done.push(`ผู้ตรวจยึดลงนาม (${fullName(u)})`); }
+    if (done.length) r.sigAt = r.sigAt || nowISO();
+    return done.join(" · ");
+  }
   const cleanPhone = (p) => String(p || "").replace(/\D/g, "");
 
   const H = {
@@ -263,10 +285,20 @@ const Demo = (() => {
         vehicleType: d.vehicleType, brand: d.brand, model: d.model || "", color: d.color, plate: d.plate || "", plateProvince: d.plateProvince || "", engineNo: d.engineNo || "", chassisNo: d.chassisNo || "",
         charge: d.charge, chargeOther: d.chargeOther || "", note: d.note || "", photos,
         pjwNo: "", pjwDate: "", caseAction: "", fineAmount: "", caseNote: "", caseBy: "", caseAt: "",
-        returned: false, returnPjwNo: "", returnPjwDate: "", returnTo: "", returnBy: "", returnAt: "", cancelReason: "", cancelBy: "", cancelAt: ""
+        returned: false, returnPjwNo: "", returnPjwDate: "", returnTo: "", returnBy: "", returnAt: "", cancelReason: "", cancelBy: "", cancelAt: "",
+        sigSuspect: "", sigSuspectName: "", sigOfficer: "", sigRefused: false, sigRefuseReason: "", sigAt: "", sigBy: ""
       };
+      EXTRA_FIELDS.forEach((k) => (r[k] = String(d[k] || "")));
+      applySigs(u, r, d);
       db.seizures.unshift(r); log(u, "create", r.id, `ตรวจยึด ${r.vehicleType} ${r.brand} ${plateText(r)} · ${r.charge}`); save();
       return r;
+    },
+    async saveSignatures(t, d) {
+      const u = authUser(t); const r = db.seizures.find((x) => x.id === d.id); if (!r) err("NOTFOUND", "ไม่พบรายการ");
+      if (u.role === "officer" && r.officerId !== u.id) err("FORBIDDEN", "ไม่มีสิทธิ์ลงนามในรายการนี้");
+      if (r.cancelReason) err("VALIDATION", "รายการนี้ถูกยกเลิกแล้ว");
+      const changed = applySigs(u, r, d); if (!changed) err("VALIDATION", "ไม่มีลายมือชื่อใหม่ (ลายมือชื่อที่บันทึกแล้วแก้ไขไม่ได้)");
+      log(u, "sign", r.id, changed); save(); return Object.assign({}, r);
     },
     async updateCase(t, d) {
       const u = authUser(t); need(u, "investigator", "admin");
@@ -603,16 +635,31 @@ async function viewNew(m) {
         <div><label class="f">ผู้ตรวจยึด</label><input class="inp" readonly value="${esc(fullName(u))}"></div>
         <div><label class="f">นามเรียกขาน</label><input class="inp" readonly value="${esc(u.callsign)}"></div>
         <div><label class="f">เบอร์โทร</label><input class="inp" readonly value="${esc(u.phone)}"></div>
+        <div style="grid-column:1/-1"><label class="f">เจ้าพนักงานร่วมตรวจยึด (ถ้ามี)</label><input class="inp" name="coOfficers" value="${esc(draft.coOfficers || "")}" placeholder="เช่น ส.ต.อ.วีระ มั่นคง, จ.ส.ต.อนุชา ศรีสุข"></div>
       </div></div>
     <div class="card"><h3>2. สถานที่ตรวจยึด</h3>
       <label class="f">สถานที่<span class="req">*</span></label><textarea class="inp" name="location" rows="2" placeholder="เช่น ถนนสาย 2068 หน้าตลาดโนนแดง ต.โนนแดง">${esc(draft.location || "")}</textarea>
       <div class="row" style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" id="bGps">${ICON.pin.replace("<svg", '<svg width="18" height="18"')} ใช้พิกัด GPS ปัจจุบัน</button><span class="hint" id="gpsTxt"></span></div>
-      <input type="hidden" name="lat"><input type="hidden" name="lng"></div>
+      <input type="hidden" name="lat"><input type="hidden" name="lng">
+      <div class="grid g3" style="margin-top:12px">
+        <div><label class="f">ตำบล</label><input class="inp" name="locTambon" list="dlTambon" placeholder="ตำบล"></div>
+        <div><label class="f">อำเภอ</label><input class="inp" name="locAmphoe" value="${esc(CFG.DEFAULT_AMPHOE)}"></div>
+        <div><label class="f">จังหวัด</label><select class="inp" name="locProvince">${opts(PROVINCES, CFG.DEFAULT_PROVINCE)}</select></div>
+        <div style="grid-column:1/-1"><label class="f">สถานที่ตรวจเก็บรักษารถ</label><input class="inp" name="storagePlace" value="${esc(CFG.STORAGE_PLACE)}"></div>
+      </div><datalist id="dlTambon">${CFG.TAMBONS.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
     <div class="card"><h3>3. ผู้ถูกตรวจยึด</h3>
       <div class="grid g3">
         <div style="grid-column:1/-1"><label class="f">ชื่อ–สกุล ผู้ถูกตรวจยึด<span class="req">*</span></label><input class="inp" name="suspectName" value="${esc(draft.suspectName || "")}" placeholder="เช่น นายสมชาย ใจกล้า"></div>
         <div><label class="f">เพศ</label><div class="chips" id="gChips"><button type="button" class="chip" data-v="ชาย">ชาย</button><button type="button" class="chip" data-v="หญิง">หญิง</button></div><input type="hidden" name="suspectGender"></div>
         <div><label class="f">อายุ (ปี)</label><input class="inp" name="suspectAge" type="number" inputmode="numeric" min="7" max="99" placeholder="ใช้ทำสถิติ"></div>
+        <div><label class="f">เลขประจำตัวประชาชน</label><input class="inp mono" name="suspectIdCard" inputmode="numeric" maxlength="17" placeholder="13 หลัก"></div>
+        <div><label class="f">หมายเลขโทรศัพท์</label><input class="inp" name="suspectPhone" inputmode="tel" placeholder="08xxxxxxxx"></div>
+        <div style="grid-column:1/-1" class="section-title">ที่อยู่ผู้ขับขี่ / ผู้ครอบครองรถ</div>
+        <div><label class="f">บ้านเลขที่</label><input class="inp" name="addrNo"></div>
+        <div><label class="f">หมู่ที่</label><input class="inp" name="addrMoo" inputmode="numeric"></div>
+        <div><label class="f">ตำบล</label><input class="inp" name="addrTambon" list="dlTambon"></div>
+        <div><label class="f">อำเภอ</label><input class="inp" name="addrAmphoe" value="${esc(CFG.DEFAULT_AMPHOE)}"></div>
+        <div><label class="f">จังหวัด</label><select class="inp" name="addrProvince">${opts(PROVINCES, CFG.DEFAULT_PROVINCE, "— ไม่ระบุ —")}</select></div>
       </div></div>
     <div class="card"><h3>4. ข้อมูลรถที่ตรวจยึด</h3>
       <div class="grid g2">
@@ -632,9 +679,12 @@ async function viewNew(m) {
       <div style="margin-top:12px"><label class="f">หมายเหตุ / พฤติการณ์โดยย่อ</label><textarea class="inp" name="note" rows="2"></textarea></div></div>
     <div class="card"><h3>6. ภาพถ่าย (ไม่บังคับ สูงสุด 3 ภาพ)</h3><div class="photos" id="phList"></div>
       <input type="file" id="phInput" accept="image/*" capture="environment" class="hidden"><p class="hint">ภาพจะถูกย่อขนาดอัตโนมัติก่อนส่ง</p></div>
+    <div class="card"><h3>7. ลงลายมือชื่อ</h3><p class="hint" style="margin-top:0">ให้เจ้าของรถ/ผู้ถูกตรวจยึด และผู้ตรวจยึด เซ็นชื่อด้วยนิ้วในกรอบ (ถ้ายังไม่สะดวก เซ็นภายหลังได้ในหน้ารายละเอียด)</p><div class="consent">${esc(CONSENT_TEXT)}<br><b>${esc(CONSENT_END)}</b></div><div id="sigArea">${sigFormHTML(null, { canOfficer: true })}</div></div>
     <button class="btn btn-primary btn-block" type="submit" style="padding:15px;font-size:17px">บันทึกการตรวจยึด</button>
   </form>`;
   const f = $("#fNew");
+  const sig = sigFormMount($("#sigArea"));
+  $("#sgName").placeholder = "เว้นว่าง = ใช้ชื่อผู้ถูกตรวจยึด"; $("#sgName").value = "";
   clearInterval(clockTimer);
   const tick = () => { const c = $("#clock"); if (!c) return clearInterval(clockTimer); c.value = fmtDT(new Date().toISOString()).replace(" น.", ":" + pad(new Date().getSeconds()) + " น."); };
   tick(); clockTimer = setInterval(tick, 1000);
@@ -642,7 +692,7 @@ async function viewNew(m) {
   $$("#gChips .chip").forEach((c) => (c.onclick = () => { const on = !c.classList.contains("on"); $$("#gChips .chip").forEach((x) => x.classList.remove("on")); if (on) c.classList.add("on"); f.suspectGender.value = on ? c.dataset.v : ""; }));
   f.charge.onchange = () => $("#chargeOtherBox").classList.toggle("hidden", f.charge.value !== "อื่นๆ");
   // draft autosave (location & suspect only — protects against accidental reload)
-  f.addEventListener("input", () => store("vims_draft", { location: f.location.value, suspectName: f.suspectName.value }));
+  f.addEventListener("input", () => store("vims_draft", { location: f.location.value, suspectName: f.suspectName.value, coOfficers: f.coOfficers.value }));
   // GPS
   $("#bGps").onclick = () => {
     if (!navigator.geolocation) return toast("อุปกรณ์ไม่รองรับ GPS", "bad");
@@ -675,15 +725,24 @@ async function viewNew(m) {
     const req = ["location", "suspectName", "vehicleType", "brand", "color", "charge"]; if (f.charge.value === "อื่นๆ") req.push("chargeOther");
     let first = null; $$(".inp", f).forEach((x) => x.classList.remove("err"));
     req.forEach((k) => { if (!String(f[k].value).trim()) { f[k].classList.add("err"); first = first || f[k]; } });
-    if (first) { first.scrollIntoView({ behavior: "smooth", block: "center" }); toast("กรุณากรอกข้อมูลที่จำเป็นให้ครบ", "bad"); return; }
-    const data = { clientId: uuid(), seizedAt: new Date().toISOString(), photos: photos.slice() };
+    const idc = f.suspectIdCard.value.replace(/\D/g, "");
+    if (idc && idc.length !== 13) { f.suspectIdCard.classList.add("err"); first = first || f.suspectIdCard; toast("เลขประจำตัวประชาชนต้องมี 13 หลัก", "bad"); }
+    if (first) { first.scrollIntoView({ behavior: "smooth", block: "center" }); if (!idc || idc.length === 13) toast("กรุณากรอกข้อมูลที่จำเป็นให้ครบ", "bad"); return; }
+    const sigs = sig.collect(f.suspectName.value.trim());
+    if (!sigs.sigOfficer || !(sigs.sigSuspect || sigs.sigRefused)) {
+      const ok = await confirmBox("ยังลงลายมือชื่อไม่ครบ", `ยังไม่มีลายมือชื่อของ${!sigs.sigSuspect && !sigs.sigRefused ? "<b>เจ้าของรถ/ผู้ถูกตรวจยึด</b>" : ""}${!sigs.sigOfficer ? `${!sigs.sigSuspect && !sigs.sigRefused ? " และ" : ""}<b>ผู้ตรวจยึด</b>` : ""}<br>บันทึกต่อแล้วค่อยเซ็นภายหลังได้ ต้องการบันทึกเลยหรือไม่?`, "บันทึกเลย");
+      if (!ok) { $("#sigArea").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    }
+    const data = Object.assign({ clientId: uuid(), seizedAt: new Date().toISOString(), photos: photos.slice() }, sigs);
+    EXTRA_FIELDS.forEach((k) => (data[k] = String(f[k].value).trim()));
+    data.suspectIdCard = data.suspectIdCard.replace(/\D/g, "");
     ["location", "lat", "lng", "suspectName", "suspectGender", "suspectAge", "vehicleType", "brand", "model", "color", "plate", "plateProvince", "engineNo", "chassisNo", "charge", "chargeOther", "note"].forEach((k) => (data[k] = String(f[k].value).trim()));
     data.engineNo = data.engineNo.toUpperCase(); data.chassisNo = data.chassisNo.toUpperCase();
     const btn = $("button[type=submit]", f); btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> กำลังบันทึก…`;
     try {
       const r = await API.call("createSeizure", data);
       store("vims_draft", null); S.seizures = null;
-      successSheet(r);
+      successSheet(r, { sigSuspect: data.sigSuspect, sigOfficer: data.sigOfficer, photos: data.photos });
       viewNew(m);
     } catch (er) {
       if (er.code === "NETWORK") { Outbox.add(data); store("vims_draft", null); toast("ไม่มีสัญญาณ – เก็บข้อมูลไว้ในเครื่องแล้ว จะส่งอัตโนมัติเมื่อออนไลน์", ""); render(); }
@@ -691,13 +750,13 @@ async function viewNew(m) {
     }
   };
 }
-function successSheet(r) {
+function successSheet(r, local) {
   openSheet("บันทึกสำเร็จ", `<div style="text-align:center;padding:10px 0 4px"><div style="width:68px;height:68px;margin:0 auto 10px;border-radius:50%;background:var(--ok-bg);color:var(--ok);display:grid;place-items:center;font-size:36px">✓</div>
     <div class="muted">เลขที่รายการ</div><div style="font-size:24px;font-weight:700;color:var(--maroon-800)" class="mono">${esc(r.id)}</div>
     <p>${esc(r.vehicleType)} ${esc(r.brand)} ${r.plate ? `<span class="plate">${esc(plateText(r))}</span>` : ""}<br><span class="muted">${fmtDT(r.seizedAt)}</span></p>
     <p class="hint">รายการถูกส่งให้ พงส./ปจว. ดำเนินการต่อแล้ว</p></div>
-    <div class="grid g2m"><button class="btn btn-ghost" id="sPrint">${ICON.print.replace("<svg", '<svg width="18" height="18"')} พิมพ์บันทึก</button><button class="btn btn-primary" data-close>บันทึกคันต่อไป</button></div>`,
-  (b) => { $("#sPrint", b).onclick = () => printRecord(r); });
+    <div class="grid g2m"><button class="btn btn-gold" id="sPdf">📄 ไฟล์ PDF</button><button class="btn btn-primary" data-close>บันทึกคันต่อไป</button></div>`,
+  (b) => { $("#sPdf", b).onclick = () => pdfRecord(r, local); });
 }
 function shrinkImage(file, max, q) {
   return new Promise((res, rej) => {
@@ -730,7 +789,7 @@ function applyFilter(list, F) {
     if (F.vehicleType && r.vehicleType !== F.vehicleType) return false;
     if (F.charge && r.charge !== F.charge) return false;
     if (F.officer && r.officerId !== F.officer) return false;
-    if (q) { const hay = [r.id, r.plate, r.plateProvince, r.suspectName, r.engineNo, r.chassisNo, r.brand, r.model, r.color, r.location, r.officerName, r.pjwNo].join("|").toLowerCase().replace(/\s+/g, ""); if (!hay.includes(q)) return false; }
+    if (q) { const hay = [r.id, r.plate, r.plateProvince, r.suspectName, r.engineNo, r.chassisNo, r.brand, r.model, r.color, r.location, r.officerName, r.pjwNo, r.suspectIdCard, r.suspectPhone].join("|").toLowerCase().replace(/\s+/g, ""); if (!hay.includes(q)) return false; }
     return true;
   });
 }
@@ -789,11 +848,12 @@ async function viewList(m) {
 }
 function exportCSV(rows) {
   const cols = [["id", "เลขรายการ"], ["seizedAt", "วันเวลาตรวจยึด"], ["officerName", "ผู้ตรวจยึด"], ["officerCallsign", "นามเรียกขาน"], ["officerPhone", "โทรผู้ตรวจยึด"], ["location", "สถานที่"], ["lat", "ละติจูด"], ["lng", "ลองจิจูด"],
-    ["suspectName", "ผู้ถูกตรวจยึด"], ["suspectGender", "เพศ"], ["suspectAge", "อายุ"], ["vehicleType", "ชนิดรถ"], ["brand", "ยี่ห้อ"], ["model", "รุ่น"], ["color", "สี"], ["plate", "ทะเบียน"], ["plateProvince", "จังหวัด"], ["engineNo", "เลขเครื่อง"], ["chassisNo", "เลขตัวถัง"],
+    ["suspectName", "ผู้ถูกตรวจยึด"], ["suspectGender", "เพศ"], ["suspectAge", "อายุ"], ["suspectIdCard", "เลขบัตรประชาชน"], ["suspectPhone", "โทรผู้ถูกตรวจยึด"], ["_addr", "ที่อยู่"],
+    ["locTambon", "ตำบลที่ยึด"], ["locAmphoe", "อำเภอที่ยึด"], ["locProvince", "จังหวัดที่ยึด"], ["storagePlace", "ที่เก็บรักษา"], ["coOfficers", "ร่วมตรวจยึด"], ["vehicleType", "ชนิดรถ"], ["brand", "ยี่ห้อ"], ["model", "รุ่น"], ["color", "สี"], ["plate", "ทะเบียน"], ["plateProvince", "จังหวัด"], ["engineNo", "เลขเครื่อง"], ["chassisNo", "เลขตัวถัง"],
     ["charge", "ฐานความผิด"], ["chargeOther", "ฐานความผิด(ระบุ)"], ["note", "หมายเหตุ"], ["_status", "สถานะ"], ["pjwNo", "ปจว.ข้อ"], ["pjwDate", "วันที่ ปจว."], ["caseAction", "การดำเนินการ"], ["fineAmount", "ค่าปรับ"], ["caseBy", "พงส./ผู้บันทึก"],
     ["returnPjwNo", "คืนรถ ปจว.ข้อ"], ["returnPjwDate", "วันที่คืนรถ"], ["returnTo", "ผู้รับรถคืน"], ["cancelReason", "เหตุยกเลิก"]];
   const cell = (v) => { v = String(v == null ? "" : v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-  const lines = [cols.map((c) => c[1]).join(",")].concat(rows.map((r) => cols.map(([k]) => cell(k === "_status" ? STATUS[statusOf(r)].label : k === "seizedAt" ? fmtDT(r[k]) : k.endsWith("Date") ? (r[k] ? fmtD(r[k]) : "") : r[k])).join(",")));
+  const lines = [cols.map((c) => c[1]).join(",")].concat(rows.map((r) => cols.map(([k]) => cell(k === "_addr" ? addrText(r) : k === "suspectIdCard" && r[k] ? "'" + r[k] : k === "_status" ? STATUS[statusOf(r)].label : k === "seizedAt" ? fmtDT(r[k]) : k.endsWith("Date") ? (r[k] ? fmtD(r[k]) : "") : r[k])).join(",")));
   const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `VIMS_${todayISO()}.csv`; document.body.appendChild(a); a.click(); a.remove();
   toast(`ส่งออก ${rows.length} รายการ`, "ok");
@@ -808,22 +868,33 @@ async function openRecord(id) {
     const r = data.record, role = S.user.role, canCase = (role === "investigator" || role === "admin") && !r.cancelReason;
     const mapLink = r.lat && r.lng ? ` <a href="https://maps.google.com/?q=${encodeURIComponent(r.lat + "," + r.lng)}" target="_blank" rel="noopener">📍 แผนที่</a>` : "";
     body.innerHTML = `
-      <div class="row" style="margin-bottom:12px">${statusPill(r)}<span class="spacer"></span><button class="btn btn-ghost btn-sm" id="bPrint">${ICON.print.replace("<svg", '<svg width="16" height="16"')} พิมพ์</button></div>
+      <div class="row" style="margin-bottom:12px">${statusPill(r)}<span class="spacer"></span><button class="btn btn-gold btn-sm" id="bPdf">📄 PDF / พิมพ์</button></div>
       ${r.cancelReason ? `<div class="alert alert-bad">ยกเลิกรายการ: ${esc(r.cancelReason)}<br><small>โดย ${esc(r.cancelBy)} · ${fmtDT(r.cancelAt)}</small></div>` : ""}
       <div class="card"><h3>การตรวจยึด</h3><dl class="dl">
-        <dt>วันเวลา</dt><dd>${fmtDT(r.seizedAt)}</dd><dt>สถานที่</dt><dd>${esc(r.location)}${mapLink}</dd>
+        <dt>วันเวลา</dt><dd>${fmtDT(r.seizedAt)}</dd><dt>สถานที่</dt><dd>${esc(r.location)}${r.locTambon || r.locAmphoe ? `<br><span class="muted">${esc([r.locTambon && "ต." + r.locTambon, r.locAmphoe && "อ." + r.locAmphoe, r.locProvince && "จ." + r.locProvince].filter(Boolean).join(" "))}</span>` : ""}${mapLink}</dd>
+        ${r.storagePlace ? `<dt>ที่เก็บรักษารถ</dt><dd>${esc(r.storagePlace)}</dd>` : ""}${r.coOfficers ? `<dt>ร่วมตรวจยึด</dt><dd>${esc(r.coOfficers)}</dd>` : ""}
         <dt>ผู้ตรวจยึด</dt><dd>${esc(r.officerName)}<br><span class="muted">${esc(r.officerCallsign)} · ${esc(r.officerPhone)}</span></dd>
         <dt>ผู้ถูกตรวจยึด</dt><dd>${esc(r.suspectName)}${r.suspectGender || r.suspectAge ? `<br><span class="muted">${esc(r.suspectGender || "")} ${r.suspectAge ? "อายุ " + esc(r.suspectAge) + " ปี" : ""}</span>` : ""}</dd>
+        ${r.suspectIdCard ? `<dt>เลขบัตรประชาชน</dt><dd class="mono">${esc(fmtIdCard(r.suspectIdCard))}</dd>` : ""}${r.suspectPhone ? `<dt>โทรศัพท์</dt><dd>${esc(r.suspectPhone)}</dd>` : ""}
+        ${addrText(r) ? `<dt>ที่อยู่</dt><dd>${esc(addrText(r))}</dd>` : ""}
         <dt>ฐานความผิด</dt><dd><b>${esc(r.charge)}</b>${r.chargeOther ? ` – ${esc(r.chargeOther)}` : ""}</dd>${r.note ? `<dt>หมายเหตุ</dt><dd>${esc(r.note)}</dd>` : ""}</dl></div>
       <div class="card"><h3>รถที่ตรวจยึด</h3><dl class="dl">
         <dt>ชนิด / ยี่ห้อ</dt><dd>${esc(r.vehicleType)} · ${esc(r.brand)} ${esc(r.model || "")}</dd><dt>สี</dt><dd>${esc(r.color)}</dd>
         <dt>ทะเบียน</dt><dd>${r.plate ? `<span class="plate">${esc(plateText(r))}</span>` : "ไม่มีทะเบียน"}</dd>
         <dt>เลขเครื่องยนต์</dt><dd class="mono">${esc(r.engineNo || "-")}</dd><dt>เลขตัวถัง</dt><dd class="mono">${esc(r.chassisNo || "-")}</dd></dl>
         ${(r.photos || []).length ? `<div class="photos" id="dPh" style="margin-top:12px">${r.photos.map(() => `<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`).join("")}</div>` : ""}</div>
+      <div class="card"><h3>ลายมือชื่อ</h3><div class="grid g2m">
+        <div class="sigview"><img id="dSgS" class="hidden" alt="ลายมือชื่อเจ้าของรถ">${r.sigSuspect ? "" : `<div class="sigempty">${r.sigRefused ? "ไม่ยอมลงลายมือชื่อ" + (r.sigRefuseReason ? `<br><small>${esc(r.sigRefuseReason)}</small>` : "") : "ยังไม่ลงนาม"}</div>`}<div class="signame">(${esc(r.sigSuspectName || r.suspectName)})</div><div class="muted">เจ้าของรถ / ผู้ถูกตรวจยึด</div></div>
+        <div class="sigview"><img id="dSgO" class="hidden" alt="ลายมือชื่อผู้ตรวจยึด">${r.sigOfficer ? "" : `<div class="sigempty">ยังไม่ลงนาม</div>`}<div class="signame">(${esc(r.officerName)})</div><div class="muted">ผู้ตรวจยึด</div></div></div>
+        ${r.sigAt ? `<p class="hint" style="text-align:center">ลงนามเมื่อ ${fmtDT(r.sigAt)}</p>` : ""}
+        ${!r.cancelReason && ((!r.sigSuspect && !r.sigRefused) || (!r.sigOfficer && r.officerId === S.user.id)) && (S.user.role !== "officer" || r.officerId === S.user.id) ? `<button class="btn btn-primary btn-block" id="bSign" style="margin-top:10px">✍️ ลงลายมือชื่อ</button>` : ""}</div>
       <div class="card" id="caseCard"></div>
       ${role === "admin" && !r.cancelReason ? `<button class="btn btn-danger btn-block" id="bCancel" style="margin-bottom:14px">ยกเลิกรายการนี้ (ต้องระบุเหตุผล)</button>` : ""}
       <div class="card"><h3>ประวัติการดำเนินการ (ตรวจสอบได้)</h3><div class="timeline">${data.audit.map((a) => `<div class="ti"><b>${esc(a.userName)}</b> <span class="muted">· ${fmtDT(a.at)}</span><br>${esc(a.detail)}</div>`).join("") || `<span class="muted">-</span>`}</div></div>`;
-    $("#bPrint", body).onclick = () => printRecord(r);
+    $("#bPdf", body).onclick = () => pdfRecord(r);
+    // ลายมือชื่อ
+    [["sigSuspect", "#dSgS"], ["sigOfficer", "#dSgO"]].forEach(async ([k, sel]) => { if (!r[k]) return; try { const src = await API.call("getPhoto", { id: r[k] }); const im = $(sel, body); if (im && src) { im.src = src; im.classList.remove("hidden"); } } catch (e) { /* ignore */ } });
+    const bs = $("#bSign", body); if (bs) bs.onclick = () => signLaterSheet(r);
     // photos async
     (r.photos || []).forEach(async (pid, i) => { try { const src = await API.call("getPhoto", { id: pid }); const img = $$("#dPh img", body)[i]; if (img && src) { img.src = src; img.onclick = () => openSheet("ภาพถ่าย", `<img src="${src}" style="width:100%;border-radius:10px">`); } } catch (e) { /* ignore */ } });
     const bc = $("#bCancel", body);
@@ -876,20 +947,299 @@ function renderCase(el, r, canEdit, closeFn) {
   };
   show();
 }
-function printRecord(r) {
-  const row = (k, v) => `<tr><td>${k}</td><td>${v || "-"}</td></tr>`;
-  $("#print").innerHTML = `<div style="text-align:center"><img src="${esc(CFG.LOGO)}" onerror="this.style.display='none'" style="width:70px;height:70px;object-fit:contain"></div>
-    <h2>บันทึกการตรวจยึดยานพาหนะ</h2><div style="text-align:center">${esc(CFG.STATION_NAME)}</div>
-    <div style="text-align:right;margin-top:8px">เลขที่ <b>${esc(r.id)}</b></div>
-    <table>${row("วันเวลาที่ตรวจยึด", fmtDT(r.seizedAt))}${row("สถานที่ตรวจยึด", esc(r.location) + (r.lat ? ` (${esc(r.lat)}, ${esc(r.lng)})` : ""))}
-    ${row("ผู้ตรวจยึด", `${esc(r.officerName)} (${esc(r.officerCallsign)}) โทร ${esc(r.officerPhone)}`)}${row("ผู้ถูกตรวจยึด", `${esc(r.suspectName)} ${r.suspectAge ? "อายุ " + esc(r.suspectAge) + " ปี" : ""}`)}
-    ${row("ชนิดรถ / ยี่ห้อ / รุ่น", `${esc(r.vehicleType)} / ${esc(r.brand)} ${esc(r.model || "")}`)}${row("สี", esc(r.color))}${row("หมายเลขทะเบียน", esc(plateText(r)))}
-    ${row("หมายเลขเครื่องยนต์", esc(r.engineNo))}${row("หมายเลขตัวถัง", esc(r.chassisNo))}${row("ข้อกล่าวหา / ฐานความผิด", esc(r.charge) + (r.chargeOther ? " – " + esc(r.chargeOther) : ""))}
-    ${row("ลง ปจว.", r.pjwNo ? `ข้อ ${esc(r.pjwNo)} วันที่ ${fmtD(r.pjwDate)}` : "")}${row("การดำเนินการ", esc(r.caseAction) + (r.fineAmount ? ` ${num(r.fineAmount)} บาท` : ""))}
-    ${row("การคืนรถ", isReturned(r) ? `คืนแล้ว ตาม ปจว.ข้อ ${esc(r.returnPjwNo)} วันที่ ${fmtD(r.returnPjwDate)} ให้แก่ ${esc(r.returnTo)}` : "ยังไม่คืน")}</table>
-    <div class="sig"><div>ลงชื่อ ..................................................<br>(${esc(r.suspectName)})<br>ผู้ถูกตรวจยึด</div><div>ลงชื่อ ..................................................<br>(${esc(r.officerName)})<br>ผู้ตรวจยึด</div></div>
-    <p style="font-size:11px;color:#666;margin-top:30px">พิมพ์จากระบบ VIMS เมื่อ ${fmtDT(new Date().toISOString())}</p>`;
-  setTimeout(() => window.print(), 150);
+/* ------------------------------------------------------------------ */
+/*  Signature pad (เซ็นชื่อด้วยนิ้ว / ปากกา / เมาส์)                    */
+/* ------------------------------------------------------------------ */
+function sigPad(host) {
+  host.innerHTML = `<div class="sigbox"><canvas aria-label="ช่องลงลายมือชื่อ"></canvas><div class="sigline"></div><span class="sighint">เซ็นชื่อในกรอบนี้</span><button type="button" class="btn btn-ghost btn-sm sigclr">ล้าง</button></div>`;
+  const cv = $("canvas", host), hint = $(".sighint", host); const ctx = cv.getContext("2d");
+  let drawing = false, dirty = false, last = null, ready = false;
+  const setup = () => {
+    const r = cv.getBoundingClientRect(); if (!r.width) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = 2.6; ctx.strokeStyle = ctx.fillStyle = "#0b1f5c";
+    ready = true;
+  };
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener("pointerdown", (e) => {
+    if (!ready) setup(); e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+    drawing = true; last = pos(e); ctx.beginPath(); ctx.arc(last.x, last.y, 1.3, 0, Math.PI * 2); ctx.fill();
+    if (!dirty) { dirty = true; hint.style.display = "none"; }
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drawing) return; e.preventDefault();
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    ctx.beginPath(); ctx.moveTo(last.x, last.y); evs.forEach((ev) => { const p = pos(ev); ctx.lineTo(p.x, p.y); last = p; }); ctx.stroke();
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach((t) => cv.addEventListener(t, () => (drawing = false)));
+  $(".sigclr", host).onclick = () => { if (!ready) setup(); ctx.clearRect(0, 0, cv.width, cv.height); dirty = false; hint.style.display = ""; };
+  requestAnimationFrame(setup);
+  return {
+    isEmpty: () => !dirty,
+    // ส่งออกเป็น PNG ขนาดกว้างไม่เกิน 600px ตัดขอบว่างออก
+    toDataURL() {
+      if (!dirty) return "";
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data; let x0 = cv.width, y0 = cv.height, x1 = 0, y1 = 0;
+      for (let y = 0; y < cv.height; y += 2) for (let x = 0; x < cv.width; x += 2) if (d[(y * cv.width + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 <= x0 || y1 <= y0) return "";
+      const p = 12; x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(cv.width, x1 + p); y1 = Math.min(cv.height, y1 + p);
+      const w = x1 - x0, h = y1 - y0, sc = Math.min(1, 600 / w); const o = document.createElement("canvas"); o.width = Math.round(w * sc); o.height = Math.round(h * sc);
+      o.getContext("2d").drawImage(cv, x0, y0, w, h, 0, 0, o.width, o.height); return o.toDataURL("image/png");
+    },
+    clear() { $(".sigclr", host).click(); }
+  };
+}
+function sigFormHTML(r, opts) {
+  const needS = !r || (!r.sigSuspect && !r.sigRefused), needO = !r || (!r.sigOfficer && opts.canOfficer);
+  return `${needS ? `<div class="sigrole">เจ้าของรถ / ผู้ถูกตรวจยึด</div>
+    <label class="f">ชื่อผู้ลงนาม</label><input class="inp" id="sgName" placeholder="เว้นว่าง = ใช้ชื่อผู้ถูกตรวจยึด" value="${esc(r ? r.suspectName : "")}">
+    <div id="padS" style="margin-top:8px"></div>
+    <label class="row" style="margin-top:10px;font-size:14.5px;gap:8px;cursor:pointer"><input type="checkbox" id="sgRef" style="width:20px;height:20px"> ผู้ถูกตรวจยึดไม่ยอมลงลายมือชื่อ</label>
+    <input class="inp hidden" id="sgRefWhy" placeholder="ระบุเหตุผล / พฤติการณ์" style="margin-top:8px">` : ""}
+    ${needO ? `<div class="sigrole" style="${needS ? "margin-top:18px" : ""}">ผู้ตรวจยึด: ${esc(fullName(S.user))}</div><div id="padO"></div>` : ""}`;
+}
+function sigFormMount(root) {
+  const out = { s: null, o: null };
+  const ps = $("#padS", root), po = $("#padO", root);
+  if (ps) { out.s = sigPad(ps); $("#sgRef", root).onchange = (e) => { ps.classList.toggle("hidden", e.target.checked); $("#sgRefWhy", root).classList.toggle("hidden", !e.target.checked); }; }
+  if (po) out.o = sigPad(po);
+  out.collect = (fallbackName) => {
+    const d = {};
+    if (out.s) {
+      const ref = $("#sgRef", root).checked;
+      if (ref) { d.sigRefused = true; d.sigRefuseReason = $("#sgRefWhy", root).value.trim(); }
+      else if (!out.s.isEmpty()) { d.sigSuspect = out.s.toDataURL(); d.sigSuspectName = $("#sgName", root).value.trim() || fallbackName || ""; }
+    }
+    if (out.o && !out.o.isEmpty()) d.sigOfficer = out.o.toDataURL();
+    return d;
+  };
+  return out;
+}
+function signLaterSheet(r) {
+  const canOfficer = r.officerId === S.user.id;
+  openSheet(`ลงลายมือชื่อ ${esc(r.id)}`, `<p class="hint" style="margin-top:0">ลายมือชื่อที่บันทึกแล้วจะแก้ไขไม่ได้ และระบบจะบันทึกเวลาไว้ในประวัติ</p>
+    <div class="consent">${esc(CONSENT_TEXT)}<br><b>${esc(CONSENT_END)}</b></div>${sigFormHTML(r, { canOfficer })}${!canOfficer && !r.sigOfficer ? `<div class="alert alert-info" style="margin-top:14px">ลายมือชื่อผู้ตรวจยึด ต้องให้ ${esc(r.officerName)} เข้าระบบด้วยบัญชีของตนเองแล้วลงนาม</div>` : ""}
+    <button class="btn btn-primary btn-block" id="sgSave" style="margin-top:16px">บันทึกลายมือชื่อ</button>`, (b, close) => {
+    const f = sigFormMount(b);
+    $("#sgSave", b).onclick = async () => {
+      const d = f.collect(r.suspectName); if (!Object.keys(d).length) return toast("ยังไม่ได้เซ็นชื่อ", "bad");
+      const btn = $("#sgSave", b); btn.disabled = true;
+      try { await API.call("saveSignatures", Object.assign({ id: r.id }, d)); toast("บันทึกลายมือชื่อแล้ว", "ok"); S.seizures = null; close(); $$(".overlay").forEach((o) => o.remove()); document.body.style.overflow = ""; render(); openRecord(r.id); }
+      catch (e) { toast(e.message, "bad"); btn.disabled = false; }
+    };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  PDF – วาดเอกสาร A4 ด้วย canvas แล้วประกอบเป็น PDF ในเครื่อง         */
+/*  (ไม่ใช้ไลบรารีภายนอก ใช้งานได้แม้ออฟไลน์ ภาษาไทยแสดงถูกต้อง)        */
+/* ------------------------------------------------------------------ */
+const PDFDoc = (() => {
+  const W = 1240, H = 1754; // A4 @150dpi
+  const FONT = '"Sarabun","Noto Sans Thai","Leelawadee UI","Thonburi","Tahoma","Loma",sans-serif';
+  const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("th", { granularity: "word" }) : null;
+  const tokens = (s) => (seg ? Array.from(seg.segment(s), (x) => x.segment) : (s.match(/[^ัิ-ฺ็-๎][ัิ-ฺ็-๎]*/g) || []));
+  function wrap(ctx, text, maxW) {
+    const lines = [];
+    String(text == null || text === "" ? "-" : text).split("\n").forEach((par) => {
+      let line = "";
+      tokens(par).forEach((t) => {
+        if (ctx.measureText(line + t).width <= maxW) { line += t; return; }
+        if (line.trim()) lines.push(line.trimEnd());
+        line = t.trimStart();
+        while (ctx.measureText(line).width > maxW && line.length > 1) { let k = line.length; while (k > 1 && ctx.measureText(line.slice(0, k)).width > maxW) k--; lines.push(line.slice(0, k)); line = line.slice(k); }
+      });
+      lines.push(line);
+    });
+    return lines;
+  }
+  const loadImg = (src) => new Promise((res) => { if (!src) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+  const fitDraw = (ctx, img, x, y, w, h) => { const sc = Math.min(w / img.width, h / img.height); const dw = img.width * sc, dh = img.height * sc; ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); };
+
+  async function render(r, a) {
+    // รอฟอนต์ Sarabun (ฟอนต์มาตรฐานราชการ) – ถ้าออฟไลน์จะใช้ฟอนต์ไทยของเครื่องแทน
+    try { await Promise.race([Promise.all(["400 30px Sarabun", "700 30px Sarabun"].map((f) => document.fonts.load(f))), new Promise((res) => setTimeout(res, 2500))]); } catch (e) { /* ignore */ }
+    const [logo, sgS, sgO] = await Promise.all([loadImg(CFG.LOGO), loadImg(a.sigSuspect), loadImg(a.sigOfficer)]);
+    const photos = (await Promise.all((a.photos || []).map(loadImg))).filter(Boolean);
+    const pages = []; let ctx, y;
+    const BLUE = "#0b2a8a";
+    const font = (sz, b) => (ctx.font = `${b ? "700 " : ""}${sz}px ${FONT}`);
+    const newPage = () => { const cv = document.createElement("canvas"); cv.width = W; cv.height = H; ctx = cv.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H); ctx.textBaseline = "top"; ctx.fillStyle = "#000"; pages.push(cv); y = 96; };
+    const text = (t, x, yy, align = "left") => { ctx.textAlign = align; ctx.fillText(t, x, yy); ctx.textAlign = "left"; };
+
+    /* ---------- หน้า 1: บันทึกการตรวจยึดรถ (ตามแบบฟอร์ม) ----------
+       วาดด้วยสเกล s แล้วลดขนาดลงทีละขั้นจนเนื้อหาพอดี 1 หน้า (รองรับฟอร์นต์ต่างกันในแต่ละเครื่อง) */
+    const formPage = (s) => {
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H; ctx = cv.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(s, 0, 0, s, 0, 0); ctx.textBaseline = "top"; ctx.fillStyle = "#000";
+    const Wg = W / s, Hg = H / s, L = 150 / s, R = (W - 100) / s, FS = 29, LH = 43;   // ขอบซ้าย 2.5 ซม. ขวา 1.7 ซม.
+    const F = (v, min, o) => Object.assign({ f: true, v: v == null ? "" : String(v), min: min || 120 }, o || {});
+    // จัดข้อความแบบเติมคำในช่องว่าง: ข้อความปกติสีดำ ค่าที่กรอกสีน้ำเงินบนเส้นประ ตัดบรรทัดอัตโนมัติ
+    const flow = (items, o = {}) => {
+      const x0 = o.x0 || L, x1 = o.x1 || R; let x = x0 + (o.indent || 0);
+      const nl = () => { y += LH; x = x0; };
+      const dots = (xa, xb) => { ctx.save(); ctx.strokeStyle = "#555"; ctx.lineWidth = 1.3; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(xa, y + FS + 5); ctx.lineTo(xb, y + FS + 5); ctx.stroke(); ctx.restore(); };
+      items.forEach((it) => {
+        if (!it.f) {
+          font(FS, o.bold);
+          tokens(String(it)).forEach((t) => { const w = ctx.measureText(t).width; if (x + w > x1 + 1 && x > x0 + 2) { nl(); if (!t.trim()) return; } ctx.fillStyle = "#000"; ctx.fillText(t, x, y); x += w; });
+          return;
+        }
+        font(FS, false);
+        let rest = it.v.trim(); const pad = 14;
+        const fieldW = (s) => Math.max(it.min, ctx.measureText(s).width + pad * 2);
+        if (x + fieldW(rest) > x1 + 1 && (fieldW(rest) <= (x1 - x0) * 0.6 || x1 - x < 160)) nl(); // ค่าสั้นไม่ตัดกลางคำ ย้ายทั้งก้อนลงบรรทัดใหม่
+        for (;;) {
+          const fw = fieldW(rest);
+          if (x + fw <= x1 + 1 || !rest) { const w = Math.min(fw, x1 - x); dots(x, x + w); ctx.fillStyle = BLUE; ctx.textAlign = it.center ? "center" : "left"; ctx.fillText(rest, it.center ? x + w / 2 : x + pad, y); ctx.textAlign = "left"; x += w; break; }
+          // ค่ายาวเกินบรรทัด: เติมให้เต็มบรรทัดแล้วต่อบรรทัดใหม่
+          let part = ""; for (const t of tokens(rest)) { if (ctx.measureText(part + t).width + pad * 2 > x1 - x) break; part += t; }
+          if (!part) { nl(); continue; }
+          dots(x, x1); ctx.fillStyle = BLUE; ctx.fillText(part, x + pad, y); rest = rest.slice(part.length).trimStart(); nl();
+        }
+      });
+      ctx.fillStyle = "#000"; y += LH;
+    };
+    const flowRight = (items) => { // บรรทัดชิดขวา (สถานที่บันทึก / วันที่)
+      font(FS); const wOf = (it) => (it.f ? Math.max(it.min, ctx.measureText(it.v).width + 28) : ctx.measureText(it).width);
+      const tw = items.reduce((s, it) => s + wOf(it), 0); flow(items, { x0: Math.max(L, R - tw), x1: R });
+    };
+    const d = parseDate(r.seizedAt) || new Date();
+    const DAYS = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+    const timeTxt = `${pad(d.getHours())}.${pad(d.getMinutes())}`;
+    const dateFull = `${d.getDate()} ${TH_MONTHS_FULL[d.getMonth()]} ${d.getFullYear() + 543}`;
+    font(19); ctx.fillStyle = "#777"; text(`เลขที่ ${r.id}`, L, 52 / s); ctx.fillStyle = "#000";
+    if (logo) fitDraw(ctx, logo, Wg / 2 - 50, 34 / s, 100, 100);
+    y = 34 / s + (logo ? 110 : 30);
+    font(36, true); text("บันทึกการตรวจยึดรถ", Wg / 2, y, "center"); y += 62;
+    flowRight(["สถานที่บันทึก ", F(CFG.STATION_NAME, 330, { center: true })]);
+    flowRight(["วันที่ ", F(d.getDate(), 80, { center: true }), " เดือน ", F(TH_MONTHS_FULL[d.getMonth()], 190, { center: true }), " พ.ศ. ", F(d.getFullYear() + 543, 110, { center: true })]);
+    y += 10;
+    const officers = [r.officerName, r.coOfficers].filter(Boolean).join(", ");
+    flow(["บันทึกว่า วันนี้ (", F("วัน" + DAYS[d.getDay()], 170, { center: true }), ") เวลาประมาณ ", F(timeTxt, 110, { center: true }), " น. เจ้าพนักงานตำรวจ สน./สภ. ", F(CFG.STATION_SHORT, 170, { center: true }),
+      " ดังมีรายชื่อต่อไปนี้ ", F(officers, 380)], { indent: 70 });
+    flow(["ได้ทำการนำรถมาเพื่อเก็บรักษาไว้ เพื่อให้กระทำการแก้ไขให้ถูกต้องตามกฎหมาย อาศัยอำนาจตามคำสั่ง คสช.ที่ ๔๒/๒๕๕๘ เรื่อง มาตรการแก้ไขปัญหาอันเกิดจากการขับขี่ยานพาหนะ และ ป.วิ อาญา มาตรา ๒(๑๐) และ มาตรา ๑๗ (การสืบสวน แสวงหาข้อเท็จจริงฯ) ดังนี้ ",
+      "รถยี่ห้อ ", F([r.brand, r.model].filter(Boolean).join(" "), 200), " สี ", F(r.color, 120), " หมายเลขทะเบียน ", F(plateText(r) || "ไม่มี", 220), " หมายเลขเครื่อง ", F(r.engineNo || "-", 240),
+      " หมายเลขตัวรถ ", F(r.chassisNo || "-", 280), " ผู้ขับขี่/ครอบครองรถ ชื่อ ", F(r.suspectName, 330), " อายุ ", F(r.suspectAge || "-", 70, { center: true }), " ปี",
+      " อยู่บ้านเลขที่ ", F(r.addrNo || "-", 110), " หมู่ ", F(r.addrMoo || "-", 60, { center: true }), " ตำบล ", F(r.addrTambon || "-", 150), " อำเภอ ", F(r.addrAmphoe || "-", 150), " จังหวัด ", F(r.addrProvince || "-", 170),
+      " หมายเลขประจำตัวประชาชน ", F(fmtIdCard(r.suspectIdCard) || "-", 270), " หมายเลขโทรศัพท์ ", F(r.suspectPhone || "-", 200)], { indent: 70 });
+    flow(["โดยมีเหตุสมควรที่ตรวจเก็บรักษาไว้ชั่วคราวฯ ตามคำสั่ง คสช.ที่ ๒๒/๒๕๕๘, ๔๖/๒๕๕๘ และความผิดตามกฎหมายจราจรทางบก พ.ศ.๒๕๒๒, พ.ร.บ.รถยนต์ พ.ศ.๒๕๒๒ คือ"], { indent: 70 });
+    // ข้อหา: แสดงเฉพาะที่ผู้บันทึกเลือกในระบบ (กรณี "อื่นๆ" แสดงเฉพาะอื่นๆ พร้อมข้อความที่ระบุ)
+    const isOther = /^อื่น/.test(String(r.charge || "").trim());
+    const chargeItems = isOther ? ["อื่นๆ คือ ", F(r.chargeOther || "-", 300)] : [String(r.charge || "-")];
+    { const bx = L + 70, by = y + 6, bs = 26;
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bs, bs);
+      ctx.strokeStyle = BLUE; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx + 4, by + 13); ctx.lineTo(bx + 11, by + 22); ctx.lineTo(bx + 30, by - 6); ctx.stroke();
+      flow(chargeItems, { x0: L + 120, bold: true }); }
+    flow(["สถานที่ตรวจยึด ", F(r.location, 260), " ตำบล ", F(r.locTambon || "-", 150), " อำเภอ ", F(r.locAmphoe || "-", 150), " จังหวัด ", F(r.locProvince || "-", 170)], { indent: 70 });
+    flow(["เมื่อวันที่ ", F(dateFull, 300, { center: true }), " เวลาประมาณ ", F(timeTxt, 130, { center: true }), " น."]);
+    flow(["สถานที่ตรวจเก็บรักษา ", F(r.storagePlace || CFG.STORAGE_PLACE, 600)], { indent: 70 });
+    y += 16;
+    flow([CONSENT_TEXT], { indent: 70 });
+    flow([CONSENT_END], { indent: 70 });
+    // ลายมือชื่อ
+    y += 30;
+    const sigLine = (img, name, role, note) => {
+      const lx = L + 230, lw = 470, top = y;
+      if (img) fitDraw(ctx, img, lx + 20, top - 70, lw - 40, 100);
+      font(FS); ctx.fillStyle = "#000"; text("(ลงชื่อ)", lx - 12, y, "right");
+      ctx.save(); ctx.setLineDash([2, 4]); ctx.strokeStyle = "#555"; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(lx, y + FS + 5); ctx.lineTo(lx + lw, y + FS + 5); ctx.stroke(); ctx.restore();
+      if (note) { ctx.fillStyle = "#9a2433"; font(24); text(note, lx + lw / 2, y - 4, "center"); ctx.fillStyle = "#000"; font(FS); }
+      text(role, lx + lw + 10, y);
+      ctx.fillStyle = BLUE; text(`( ${name} )`, lx + lw / 2, y + LH, "center"); ctx.fillStyle = "#000";
+      y += LH * 2 + 70;
+    };
+    y += 50;
+    sigLine(sgS, r.sigSuspectName || r.suspectName, "ผู้ขับขี่/ครอบครองรถ", r.sigRefused ? "ไม่ยอมลงลายมือชื่อ" + (r.sigRefuseReason ? ` (${r.sigRefuseReason})` : "") : "");
+    sigLine(sgO, r.officerName, "ผู้ตรวจยึดรถ/นำส่ง/บันทึก", "");
+    if (r.sigAt) { font(19); ctx.fillStyle = "#777"; text(`ลงลายมือชื่ออิเล็กทรอนิกส์ผ่านระบบ VIMS เมื่อ ${fmtDT(r.sigAt)}`, Wg / 2, y - 50, "center"); ctx.fillStyle = "#000"; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return { cv, fits: y - 40 <= Hg - 80 / s };
+    };
+    let fp = null;
+    for (const s of [1, 0.97, 0.94, 0.91, 0.88, 0.85, 0.82, 0.79, 0.76, 0.73, 0.7, 0.66]) { fp = formPage(s); if (fp.fits) break; }
+    pages.push(fp.cv);
+
+    /* ---------- หน้าแนบ: ผลการดำเนินการ + ภาพถ่าย ---------- */
+    const L = 150, R = W - 100;
+    if (r.pjwNo || r.cancelReason || photos.length) {
+      newPage(); const M2 = L, TW = R - L, LW2 = 300, P = 10, LH2 = 40;
+      font(32, true); text("เอกสารแนบท้ายบันทึกการตรวจยึดรถ", W / 2, y, "center"); y += 50;
+      font(24); text(`เลขที่ ${r.id}  ·  ${r.vehicleType} ${r.brand}  ${plateText(r)}  ·  ${r.suspectName}`, W / 2, y, "center"); y += 52;
+      const row = (label, value) => {
+        font(26); const lines = wrap(ctx, value, TW - LW2 - 2 * P); const h = lines.length * LH2 + 2 * P;
+        ctx.fillStyle = "#f4f0f0"; ctx.fillRect(M2, y, LW2, h); ctx.strokeStyle = "#555"; ctx.lineWidth = 1.2; ctx.strokeRect(M2, y, TW, h); ctx.beginPath(); ctx.moveTo(M2 + LW2, y); ctx.lineTo(M2 + LW2, y + h); ctx.stroke();
+        ctx.fillStyle = "#000"; font(25, true); text(label, M2 + P, y + P); font(26); lines.forEach((l, i) => text(l, M2 + LW2 + P, y + P + i * LH2)); y += h;
+      };
+      if (r.pjwNo || r.cancelReason) {
+        ctx.fillStyle = "#6b1420"; ctx.fillRect(M2, y, TW, 42); ctx.fillStyle = "#fff"; font(25, true); text("ผลการดำเนินการของพนักงานสอบสวน / ปจว.", M2 + P, y + 6); y += 42;
+        if (r.pjwNo) {
+          row("ลงรายงานประจำวัน", `ปจว. ข้อ ${r.pjwNo}  ประจำวันที่ ${fmtD(r.pjwDate)}`);
+          row("การดำเนินการ", (r.caseAction || "-") + (r.caseAction === "เปรียบเทียบปรับ" && r.fineAmount ? `  เป็นเงิน ${num(r.fineAmount)} บาท` : "") + (r.caseNote ? `\n${r.caseNote}` : ""));
+          row("การคืนรถ", isReturned(r) ? `คืนแล้ว ตาม ปจว. ข้อ ${r.returnPjwNo} ประจำวันที่ ${fmtD(r.returnPjwDate)}\nผู้รับรถคืน: ${r.returnTo}` : "ยังไม่คืน (รถอยู่ในความดูแลของเจ้าหน้าที่)");
+          row("ผู้บันทึก", `${r.caseBy}  ·  ${fmtDT(r.caseAt)}`);
+        }
+        if (r.cancelReason) row("หมายเหตุ", `รายการนี้ถูกยกเลิก: ${r.cancelReason}`);
+        y += 30;
+      }
+      if (photos.length) {
+        font(28, true); text("ภาพถ่ายประกอบ", M2, y); y += 46;
+        const cols = photos.length === 1 ? 1 : 2, gap = 24, cw = (TW - gap * (cols - 1)) / cols;
+        const rows = Math.ceil(photos.length / cols); const ch2 = Math.min(cw * 0.75, (H - 110 - y - (rows - 1) * gap - rows * 36) / rows);
+        photos.forEach((p, i) => { const cx = M2 + (i % cols) * (cw + gap), cy = y + Math.floor(i / cols) * (ch2 + gap + 36); ctx.strokeStyle = "#999"; ctx.lineWidth = 1; ctx.strokeRect(cx, cy, cw, ch2); fitDraw(ctx, p, cx + 4, cy + 4, cw - 8, ch2 - 8); font(22); ctx.fillStyle = "#000"; text(`ภาพที่ ${i + 1}`, cx, cy + ch2 + 4); });
+      }
+    }
+    // ท้ายกระดาษ
+    pages.forEach((cv, i) => { const c = cv.getContext("2d"); c.textBaseline = "top"; c.fillStyle = "#888"; c.font = `18px ${FONT}`; c.textAlign = "left"; c.fillText(`ระบบ VIMS · ${CFG.STATION_NAME} · ${r.id}`, L, H - 60); c.textAlign = "right"; c.fillText(`หน้า ${i + 1}/${pages.length}`, R, H - 60); });
+    return pages;
+  }
+
+  function build(pages) {
+    const enc = new TextEncoder(); const chunks = []; let len = 0; const offs = [];
+    const push = (x) => { const b = typeof x === "string" ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+    const obj = (id, fn) => { offs[id] = len; push(`${id} 0 obj\n`); fn(); push("\nendobj\n"); };
+    const imgs = pages.map((cv) => { const u = cv.toDataURL("image/jpeg", 0.86); const bin = atob(u.split(",")[1]); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return { bytes: a, w: cv.width, h: cv.height }; });
+    const n = imgs.length, total = 3 + 3 * n;
+    push("%PDF-1.4\n"); push(new Uint8Array([37, 226, 227, 207, 211, 10]));
+    obj(1, () => push("<< /Type /Catalog /Pages 2 0 R >>"));
+    obj(2, () => push(`<< /Type /Pages /Kids [${imgs.map((_, i) => `${3 + 3 * i} 0 R`).join(" ")}] /Count ${n} >>`));
+    imgs.forEach((p, i) => {
+      const pid = 3 + 3 * i, cid = 4 + 3 * i, iid = 5 + 3 * i, cs = `q 595.28 0 0 841.89 0 0 cm /Im${i} Do Q`;
+      obj(pid, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im${i} ${iid} 0 R >> >> /Contents ${cid} 0 R >>`));
+      obj(cid, () => { push(`<< /Length ${cs.length} >>\nstream\n`); push(cs); push("\nendstream"); });
+      obj(iid, () => { push(`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.bytes.length} >>\nstream\n`); push(p.bytes); push("\nendstream"); });
+    });
+    const xref = len;
+    push(`xref\n0 ${total}\n0000000000 65535 f \n`); for (let i = 1; i < total; i++) push(String(offs[i]).padStart(10, "0") + " 00000 n \n");
+    push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(chunks, { type: "application/pdf" });
+  }
+  return { async make(r, assets) { return build(await render(r, assets || {})); } };
+})();
+
+// สร้าง PDF ของรายการ แล้วเปิดหน้าต่างให้เลือก แชร์ / ดาวน์โหลด / เปิดพิมพ์
+async function pdfRecord(r, local) {
+  const close = openSheet("กำลังสร้าง PDF…", `<div class="loading"><div class="spinner dark"></div></div><p class="hint" style="text-align:center">กำลังจัดหน้าเอกสาร</p>`);
+  try {
+    const fetchImg = async (id) => { if (!id) return ""; try { return await API.call("getPhoto", { id }); } catch (e) { return ""; } };
+    const assets = {
+      sigSuspect: (local && local.sigSuspect) || await fetchImg(r.sigSuspect),
+      sigOfficer: (local && local.sigOfficer) || await fetchImg(r.sigOfficer),
+      photos: (local && local.photos) || await Promise.all((r.photos || []).map(fetchImg))
+    };
+    const blob = await PDFDoc.make(r, assets);
+    close();
+    const name = `${r.id}.pdf`; const file = new File([blob], name, { type: "application/pdf" }); const url = URL.createObjectURL(blob);
+    const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+    openSheet("ไฟล์ PDF พร้อมแล้ว", `<div style="text-align:center;padding:6px 0 14px"><div style="font-size:44px">📄</div><b class="mono">${esc(name)}</b><div class="muted">${(blob.size / 1024).toFixed(0)} KB · กระดาษ A4</div></div>
+      <div class="grid">${canShare ? `<button class="btn btn-primary btn-block" id="pShare">แชร์ไฟล์ (LINE / อีเมล / อื่นๆ)</button>` : ""}
+      <a class="btn btn-gold btn-block" id="pDl" href="${url}" download="${esc(name)}" style="text-decoration:none">ดาวน์โหลด PDF</a>
+      <a class="btn btn-ghost btn-block" href="${url}" target="_blank" rel="noopener" style="text-decoration:none">เปิดดู / สั่งพิมพ์</a></div>
+      <p class="hint">สั่งพิมพ์จากหน้าเปิดดู แล้วนำส่ง พงส. เก็บเข้าแฟ้ม</p>`, (b) => {
+      const sh = $("#pShare", b); if (sh) sh.onclick = async () => { try { await navigator.share({ files: [file], title: name, text: `บันทึกการตรวจยึด ${r.id}` }); } catch (e) { /* ผู้ใช้ยกเลิก */ } };
+    });
+  } catch (e) { close(); toast("สร้าง PDF ไม่สำเร็จ: " + e.message, "bad"); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1004,7 +1354,7 @@ async function viewSettings(m) {
 }
 async function viewAudit(m) {
   m.innerHTML = loadingHTML(); const list = await API.call("listAudit");
-  const A = { create: "บันทึกตรวจยึด", case: "บันทึก ปจว./คืนรถ", cancel: "ยกเลิกรายการ", user: "จัดการผู้ใช้", register: "ขอใช้งาน", login: "เข้าสู่ระบบ", settings: "ตั้งค่า", seed: "ระบบ" };
+  const A = { create: "บันทึกตรวจยึด", case: "บันทึก ปจว./คืนรถ", cancel: "ยกเลิกรายการ", user: "จัดการผู้ใช้", register: "ขอใช้งาน", login: "เข้าสู่ระบบ", settings: "ตั้งค่า", seed: "ระบบ", sign: "ลงลายมือชื่อ" };
   let q = "";
   m.innerHTML = `<h1 class="page">ประวัติการใช้งานระบบ</h1><p class="sub">บันทึกทุกการกระทำในระบบ แก้ไขหรือลบไม่ได้ เพื่อความโปร่งใสและตรวจสอบได้</p>
     <div class="card"><input class="inp" id="aq" placeholder="🔍 ค้นหาชื่อ เลขรายการ หรือรายละเอียด" style="margin-bottom:12px"><div class="tscroll" style="max-height:65vh"><table class="t"><thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>อ้างอิง</th><th>รายละเอียด</th></tr></thead><tbody id="ab"></tbody></table></div></div>`;
