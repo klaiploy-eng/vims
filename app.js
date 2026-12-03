@@ -21,7 +21,7 @@ const CONSENT_END = "อ่านให้ฟังรับว่าถูก�
 // ช่องข้อมูลที่เพิ่มตามแบบฟอร์มบันทึกการตรวจยึดรถ
 const EXTRA_FIELDS = ["coOfficers", "locTambon", "locAmphoe", "locProvince", "storagePlace", "suspectIdCard", "suspectPhone", "addrNo", "addrMoo", "addrTambon", "addrAmphoe", "addrProvince"];
 const DEMO = !CFG.API_URL;
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
@@ -96,7 +96,7 @@ function toast(msg, type = "") {
 }
 function fmtIdCard(v) { const d = String(v || "").replace(/\D/g, ""); return d.length === 13 ? `${d[0]}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d[12]}` : v || ""; }
 function addrText(r) { return [r.addrNo && "บ้านเลขที่ " + r.addrNo, r.addrMoo && "หมู่ " + r.addrMoo, r.addrTambon && "ต." + r.addrTambon, r.addrAmphoe && "อ." + r.addrAmphoe, r.addrProvince && "จ." + r.addrProvince].filter(Boolean).join(" "); }
-function plateText(r) { return [r.plate, r.plateProvince].filter(Boolean).join(" "); }
+function plateText(r) { return r.plate ? [r.plate, r.plateProvince].filter(Boolean).join(" ") : ""; } // ไม่มีเลขทะเบียน = ไม่แสดงจังหวัด
 
 /* ------------------------------------------------------------------ */
 /*  Icons                                                              */
