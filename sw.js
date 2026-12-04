@@ -1,6 +1,6 @@
 /* VIMS service worker – เก็บไฟล์แอปไว้ในเครื่องให้เปิดได้เร็วและเปิดได้แม้ไม่มีสัญญาณ
  * เมื่อแก้ไขไฟล์แอป ให้เปลี่ยนเลข CACHE เพื่อให้เครื่องผู้ใช้ดึงไฟล์ใหม่ */
-const CACHE = "vims-v1.2.1";
+const CACHE = "vims-v1.3.0";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest", "assets/logo.svg", "assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

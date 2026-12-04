@@ -21,7 +21,7 @@ const CONSENT_END = "อ่านให้ฟังรับว่าถูก�
 // ช่องข้อมูลที่เพิ่มตามแบบฟอร์มบันทึกการตรวจยึดรถ
 const EXTRA_FIELDS = ["coOfficers", "locTambon", "locAmphoe", "locProvince", "storagePlace", "suspectIdCard", "suspectPhone", "addrNo", "addrMoo", "addrTambon", "addrAmphoe", "addrProvince"];
 const DEMO = !CFG.API_URL;
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.3.0";
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
@@ -120,6 +120,7 @@ const ICON = {
   print: I('<path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><rect x="6" y="14" width="12" height="7"/>'),
   dl: I('<path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/>'),
   refresh: I('<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>'),
+  news: I('<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/>'),
   logout: I('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>')
 };
 function vehicleIcon(t) { t = t || ""; if (/จักรยานยนต์|ซาเล้ง/.test(t)) return ICON.moto; if (/บรรทุก|ไถ|อีแต๋น/.test(t)) return ICON.truck; return ICON.car; }
@@ -210,7 +211,18 @@ const Demo = (() => {
     db.audit.push({ at: nowISO(), userId: "SYSTEM", userName: "ระบบ", action: "seed", refId: "", detail: "สร้างข้อมูลตัวอย่างสำหรับโหมดทดลอง" });
     save();
   }
-  async function load() { if (db) return; try { db = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { db = null; } if (!db) await seed(); }
+  async function load() {
+    if (db) return; try { db = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { db = null; } if (!db) await seed();
+    if (!db.news) {
+      const t0 = Date.now();
+      db.news = [
+        { id: "N1", createdAt: new Date(t0 - 3600000).toISOString(), updatedAt: "", authorId: "U001", authorName: "พ.ต.ท. สมชาย ใจดี", title: "ตั้งจุดตรวจร่วม คืนวันศุกร์นี้ 20.00 น.", body: "ขอให้สายตรวจทุกนายเข้าร่วมจุดตรวจร่วม หน้าตลาดโนนแดง เวลา 20.00–24.00 น.\nเน้นตรวจรถจักรยานยนต์ดัดแปลงท่อไอเสีย และผู้ขับขี่ไม่มีใบอนุญาต\nบันทึกการตรวจยึดผ่าน VIMS ทุกคัน", priority: "urgent", pinned: true, audience: "all", expiresAt: "", image: "", deleted: false },
+        { id: "N2", createdAt: new Date(t0 - 86400000 * 2).toISOString(), updatedAt: "", authorId: "U001", authorName: "พ.ต.ท. สมชาย ใจดี", title: "แนวทางการลงลายมือชื่อในระบบ", body: "ทุกครั้งที่ตรวจยึด ให้ผู้ขับขี่อ่านข้อความยินยอมก่อนลงลายมือชื่อ หากไม่ยอมลงนาม ให้ติ๊กช่องและระบุเหตุผลทุกครั้ง", priority: "normal", pinned: false, audience: "officer", expiresAt: "", image: "", deleted: false }
+      ];
+      db.newsReads = [{ newsId: "N2", userId: "U004", userName: "ส.ต.อ. วีระ มั่นคง", at: new Date(t0 - 86400000).toISOString() }];
+      save();
+    }
+  }
 
   function log(u, action, refId, detail) { db.audit.unshift({ at: nowISO(), userId: u ? u.id : "", userName: u ? fullName(u) : "", action, refId: refId || "", detail: detail || "" }); if (db.audit.length > 3000) db.audit.length = 3000; }
   function pub(u) { if (!u) return null; const { pinHash, salt, failCount, lockUntil, ...rest } = u; return rest; }
@@ -329,6 +341,31 @@ const Demo = (() => {
       log(u, "user", x.id, `${fullName(x)}: ${ch.join(", ") || "ไม่มีการเปลี่ยนแปลง"}`); save(); return pub(x);
     },
     async saveSettings(t, d) { const u = authUser(t); need(u, "admin"); db.settings = Object.assign({}, db.settings, d); log(u, "settings", "", "แก้ไขรายการตัวเลือก/การตั้งค่า"); save(); return db.settings; },
+    async listNews(t) {
+      const u = authUser(t); const admin = u.role === "admin";
+      return db.news.filter((n) => !n.deleted && (admin || n.audience === "all" || n.audience === u.role) && (admin || !n.expiresAt || n.expiresAt >= todayISO()))
+        .map((n) => { const mine = db.newsReads.find((r) => r.newsId === n.id && r.userId === u.id); return Object.assign({}, n, { acked: !!mine, ackedAt: mine ? mine.at : "", ackCount: db.newsReads.filter((r) => r.newsId === n.id).length }); })
+        .sort((a, b) => (b.pinned - a.pinned) || String(b.createdAt).localeCompare(String(a.createdAt)));
+    },
+    async saveNews(t, d) {
+      const u = authUser(t); need(u, "admin");
+      if (!String(d.title || "").trim() || !String(d.body || "").trim()) err("VALIDATION", "กรุณากรอกหัวข้อและรายละเอียด");
+      let n = d.id ? db.news.find((x) => x.id === d.id && !x.deleted) : null; if (d.id && !n) err("NOTFOUND", "ไม่พบประกาศ");
+      const isNew = !n; if (!n) { n = { id: "N" + Date.now().toString(36), createdAt: nowISO(), authorId: u.id, authorName: fullName(u), image: "", deleted: false }; db.news.unshift(n); }
+      Object.assign(n, { title: d.title.trim(), body: d.body.trim(), priority: d.priority === "urgent" ? "urgent" : "normal", pinned: !!d.pinned, audience: NEWS_AUD[d.audience] ? d.audience : "all", expiresAt: d.expiresAt || "", updatedAt: isNew ? "" : nowISO() });
+      if (d.removeImage) n.image = "";
+      if (d.image) { const id = "P" + uuid().slice(0, 8); db.photos[id] = d.image; n.image = id; }
+      if (isNew) db.newsReads.push({ newsId: n.id, userId: u.id, userName: fullName(u), at: nowISO() }); // ผู้ประกาศถือว่ารับทราบแล้ว
+      log(u, "news", n.id, `${isNew ? "ประกาศ" : "แก้ไขประกาศ"}: ${n.title}${n.priority === "urgent" ? " (ด่วน)" : ""}`); save(); return n;
+    },
+    async deleteNews(t, d) { const u = authUser(t); need(u, "admin"); const n = db.news.find((x) => x.id === d.id); if (!n) err("NOTFOUND", "ไม่พบประกาศ"); Object.assign(n, { deleted: true, deletedBy: fullName(u), deletedAt: nowISO() }); log(u, "news", n.id, "ลบประกาศ: " + n.title); save(); return true; },
+    async ackNews(t, d) { const u = authUser(t); if (!db.news.find((x) => x.id === d.id && !x.deleted)) err("NOTFOUND", "ไม่พบประกาศ"); if (!db.newsReads.find((r) => r.newsId === d.id && r.userId === u.id)) { db.newsReads.push({ newsId: d.id, userId: u.id, userName: fullName(u), at: nowISO() }); save(); } return true; },
+    async newsReads(t, d) {
+      const u = authUser(t); need(u, "admin"); const n = db.news.find((x) => x.id === d.id); if (!n) err("NOTFOUND", "ไม่พบประกาศ");
+      const reads = db.newsReads.filter((r) => r.newsId === n.id).sort((a, b) => a.at.localeCompare(b.at));
+      const pending = db.users.filter((x) => x.status === "active" && (n.audience === "all" || x.role === n.audience || x.role === "admin") && !reads.some((r) => r.userId === x.id)).map(pub);
+      return { reads, pending };
+    },
     async listAudit(t) { const u = authUser(t); need(u, "admin"); return db.audit.slice(0, 500); }
   };
   return {
@@ -577,6 +614,7 @@ function navItems() {
   const r = S.user.role;
   const all = {
     dash: { label: "แดชบอร์ด", icon: ICON.dash },
+    news: { label: "ข่าวสาร", icon: ICON.news },
     queue: { label: "รอ ปจว.", icon: ICON.inbox },
     list: { label: r === "officer" ? "รายการของฉัน" : "ค้นหา/รายงาน", icon: r === "officer" ? ICON.list : ICON.search },
     new: { label: "บันทึกตรวจยึด", icon: ICON.plus },
@@ -585,9 +623,9 @@ function navItems() {
     audit: { label: "ประวัติระบบ", icon: ICON.audit },
     profile: { label: r === "admin" ? "เพิ่มเติม" : "บัญชี", icon: ICON.user }
   };
-  const order = r === "admin" ? { side: ["dash", "queue", "list", "new", "users", "settings", "audit", "profile"], bottom: ["dash", "list", "new", "users", "profile"] }
-    : r === "investigator" ? { side: ["queue", "list", "new", "dash", "profile"], bottom: ["queue", "list", "new", "dash", "profile"] }
-    : { side: ["new", "list", "profile"], bottom: ["new", "list", "profile"] };
+  const order = r === "admin" ? { side: ["dash", "news", "queue", "list", "new", "users", "settings", "audit", "profile"], bottom: ["dash", "news", "list", "new", "profile"] }
+    : r === "investigator" ? { side: ["queue", "news", "list", "new", "dash", "profile"], bottom: ["queue", "news", "list", "new", "profile"] }
+    : { side: ["new", "news", "list", "profile"], bottom: ["new", "news", "list", "profile"] };
   return { all, order };
 }
 function defaultView() { return S.user.role === "admin" ? "dash" : S.user.role === "investigator" ? "queue" : "new"; }
@@ -595,8 +633,8 @@ function renderShell() {
   const { all, order } = navItems(); const u = S.user;
   const pendingCases = (S.seizures || []).filter((x) => statusOf(x) === "pending").length;
   const pendingUsers = (S.users || []).filter((x) => x.status === "pending").length;
-  const badge = (k) => { const n = k === "queue" ? pendingCases : k === "users" ? pendingUsers : 0; return n ? `<span class="badge">${n > 99 ? "99+" : n}</span>` : ""; };
-  const btn = (k) => `<button class="navbtn ${S.view === k || (k === "profile" && ["settings", "audit"].includes(S.view) && !order.bottom.includes(S.view)) ? "active" : ""}" data-nav="${k}">${all[k].icon}<span>${all[k].label}</span>${badge(k)}</button>`;
+  const badge = (k) => { const n = k === "queue" ? pendingCases : k === "users" ? pendingUsers : k === "news" ? (S.newsUnread || 0) : 0; return n ? `<span class="badge">${n > 99 ? "99+" : n}</span>` : ""; };
+  const btn = (k) => `<button class="navbtn ${S.view === k || (k === "profile" && ["settings", "audit", "users", "dash"].includes(S.view) && !order.bottom.includes(S.view)) ? "active" : ""}" data-nav="${k}">${all[k].icon}<span>${all[k].label}</span>${badge(k)}</button>`;
   const ob = Outbox.list().length;
   $("#app").innerHTML = `
     <header class="topbar"><div class="topbar-in">${logoImg()}<div class="brand"><b>VIMS<span class="long"> · ระบบควบคุมการตรวจยึดรถ</span></b><small>${esc(CFG.STATION_NAME)}${CFG.UNIT_NAME ? " · " + esc(CFG.UNIT_NAME) : ""}</small></div>
@@ -613,7 +651,7 @@ async function render() {
   if (!S.user) return renderAuth();
   renderShell();
   const m = $("#main");
-  const V = { dash: viewDash, queue: viewQueue, list: viewList, new: viewNew, users: viewUsers, settings: viewSettings, audit: viewAudit, profile: viewProfile };
+  const V = { news: viewNews, dash: viewDash, queue: viewQueue, list: viewList, new: viewNew, users: viewUsers, settings: viewSettings, audit: viewAudit, profile: viewProfile };
   try { await (V[S.view] || V[defaultView()])(m); }
   catch (e) { if (e.code !== "AUTH") m.innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div><button class="btn btn-ghost" onclick="location.reload()">ลองใหม่</button>`; }
 }
@@ -1243,6 +1281,112 @@ async function pdfRecord(r, local) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  ข่าวสาร / ประกาศ                                                   */
+/* ------------------------------------------------------------------ */
+const NEWS_AUD = { all: "ทุกคน", officer: "ผู้ตรวจยึด", investigator: "พงส. / ปจว." };
+function linkify(t) { return esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
+function newsExpired(n) { return n.expiresAt && n.expiresAt < todayISO(); }
+async function loadNews() {
+  try { S.news = await API.call("listNews"); } catch (e) { S.news = S.news || []; }
+  S.newsUnread = (S.news || []).filter((n) => !n.acked && !newsExpired(n)).length;
+  updateBadges();
+  return S.news;
+}
+function updateBadges() {
+  $$('[data-nav="news"]').forEach((b) => {
+    let el = $(".badge", b); const n = S.newsUnread || 0;
+    if (!n) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement("span"); el.className = "badge"; b.appendChild(el); }
+    el.textContent = n > 99 ? "99+" : n;
+  });
+}
+function newsCard(n, admin) {
+  const urgent = n.priority === "urgent", exp = newsExpired(n);
+  return `<div class="news ${urgent ? "urgent" : ""} ${n.acked ? "read" : ""}" data-nid="${esc(n.id)}">
+    <div class="news-tags">${n.pinned ? `<span class="ntag pin">📌 ปักหมุด</span>` : ""}${urgent ? `<span class="ntag urg">ด่วน</span>` : ""}${!n.acked && !exp ? `<span class="ntag new">ใหม่</span>` : ""}${admin ? `<span class="ntag aud">ถึง: ${NEWS_AUD[n.audience] || "ทุกคน"}</span>` : ""}${exp ? `<span class="ntag exp">หมดอายุแล้ว</span>` : ""}</div>
+    <h3 class="news-t">${esc(n.title)}</h3>
+    <div class="news-m">${esc(n.authorName)} · ${fmtDT(n.createdAt)}${n.updatedAt && n.updatedAt !== n.createdAt ? " · แก้ไขแล้ว" : ""}${n.expiresAt ? ` · ถึง ${fmtD(n.expiresAt)}` : ""}</div>
+    <div class="news-b">${linkify(n.body)}</div>
+    ${n.image ? `<img class="news-img" data-img="${esc(n.image)}" alt="ภาพประกอบประกาศ" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">` : ""}
+    <div class="news-f">${n.acked ? `<span class="ackd">✓ รับทราบแล้ว ${fmtDT(n.ackedAt)}</span>` : `<button class="btn btn-primary btn-sm" data-ack="${esc(n.id)}">รับทราบ</button>`}
+      <span class="spacer"></span>${admin ? `<button class="btn btn-ghost btn-sm" data-reads="${esc(n.id)}">ผู้รับทราบ ${num(n.ackCount)} คน</button><button class="btn btn-ghost btn-sm" data-edit="${esc(n.id)}">แก้ไข</button><button class="btn btn-danger btn-sm" data-del="${esc(n.id)}">ลบ</button>` : ""}</div></div>`;
+}
+function bindNewsCards(root, after) {
+  $$("img[data-img]", root).forEach(async (im) => { try { const src = await API.call("getPhoto", { id: im.dataset.img }); if (src) { im.src = src; im.onclick = () => openSheet("ภาพประกอบ", `<img src="${src}" style="width:100%;border-radius:10px">`); } } catch (e) { im.remove(); } });
+  $$("[data-ack]", root).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await API.call("ackNews", { id: b.dataset.ack }); toast("รับทราบแล้ว", "ok"); await loadNews(); after && after(); } catch (e) { toast(e.message, "bad"); b.disabled = false; } }));
+  $$("[data-reads]", root).forEach((b) => (b.onclick = () => newsReadsSheet(b.dataset.reads)));
+  $$("[data-edit]", root).forEach((b) => (b.onclick = () => newsForm((S.news || []).find((x) => x.id === b.dataset.edit), after)));
+  $$("[data-del]", root).forEach((b) => (b.onclick = async () => { if (!(await confirmBox("ลบประกาศ", "ประกาศจะหายจากหน้าข่าวสารของทุกคน (ระบบยังเก็บประวัติไว้)", "ลบ", true))) return; try { await API.call("deleteNews", { id: b.dataset.del }); toast("ลบประกาศแล้ว", "ok"); await loadNews(); after && after(); } catch (e) { toast(e.message, "bad"); } }));
+}
+async function viewNews(m) {
+  m.innerHTML = loadingHTML(); await loadNews(); renderShell(); updateBadges(); m = $("#main");
+  const admin = S.user.role === "admin"; const f = S.newsF || "all";
+  const list = (S.news || []).filter((n) => f === "all" || (!n.acked && !newsExpired(n)));
+  m.innerHTML = `<div class="row" style="align-items:flex-end;margin-bottom:12px"><div><h1 class="page">ข่าวสาร / ประกาศ</h1><p class="sub" style="margin:0">ประกาศจากผู้บังคับบัญชาถึงสายตรวจ อ่านแล้วกด “รับทราบ”</p></div><span class="spacer"></span>
+    ${admin ? `<button class="btn btn-primary" id="bNewNews">＋ สร้างประกาศ</button>` : ""}</div>
+    <div class="chips" style="margin-bottom:14px"><button class="chip ${f === "all" ? "on" : ""}" data-nf="all">ทั้งหมด <b>${(S.news || []).length}</b></button><button class="chip ${f === "unread" ? "on" : ""}" data-nf="unread">ยังไม่รับทราบ <b>${S.newsUnread || 0}</b></button></div>
+    <div id="newsList">${list.length ? list.map((n) => newsCard(n, admin)).join("") : `<div class="empty">${f === "unread" ? "รับทราบครบทุกประกาศแล้ว 👍" : "ยังไม่มีประกาศ"}</div>`}</div>`;
+  const again = () => viewNews($("#main"));
+  $$("[data-nf]", m).forEach((b) => (b.onclick = () => { S.newsF = b.dataset.nf; again(); }));
+  const bn = $("#bNewNews"); if (bn) bn.onclick = () => newsForm(null, again);
+  bindNewsCards(m, again);
+}
+function newsForm(n, after) {
+  const e = n || { title: "", body: "", priority: "normal", pinned: false, audience: "all", expiresAt: "" };
+  let img = null, removeImg = false;
+  openSheet(n ? "แก้ไขประกาศ" : "สร้างประกาศใหม่", `<form id="fNews" class="grid" novalidate>
+    <div><label class="f">หัวข้อ<span class="req">*</span></label><input class="inp" name="title" maxlength="120" value="${esc(e.title)}" placeholder="เช่น แจ้งตั้งจุดตรวจคืนวันศุกร์"></div>
+    <div><label class="f">รายละเอียด<span class="req">*</span></label><textarea class="inp" name="body" rows="7" placeholder="พิมพ์ข้อความประกาศ ใส่ลิงก์ได้">${esc(e.body)}</textarea></div>
+    <div><label class="f">ความสำคัญ</label><div class="chips" id="nPri"><button type="button" class="chip ${e.priority !== "urgent" ? "on" : ""}" data-v="normal">ปกติ</button><button type="button" class="chip ${e.priority === "urgent" ? "on" : ""}" data-v="urgent">🔴 ด่วน (เด้งแจ้งเตือนเมื่อเปิดแอป)</button></div></div>
+    <div class="grid g2"><div><label class="f">ส่งถึง</label><select class="inp" name="audience">${Object.entries(NEWS_AUD).map(([k, v]) => `<option value="${k}" ${e.audience === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+    <div><label class="f">แสดงถึงวันที่ (ไม่บังคับ)</label><input class="inp" type="date" name="expiresAt" value="${esc(e.expiresAt || "")}"></div></div>
+    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" name="pinned" ${e.pinned ? "checked" : ""} style="width:20px;height:20px"> 📌 ปักหมุดไว้บนสุด</label>
+    <div><label class="f">ภาพประกอบ (ไม่บังคับ 1 ภาพ)</label><div class="photos" id="nPh"></div><input type="file" id="nImg" accept="image/*" class="hidden"></div>
+    <button class="btn btn-primary btn-block" type="submit">${n ? "บันทึกการแก้ไข" : "ประกาศ"}</button></form>`, (b, close) => {
+    const f = $("#fNews", b); let pri = e.priority === "urgent" ? "urgent" : "normal";
+    $$("#nPri .chip", b).forEach((c) => (c.onclick = () => { pri = c.dataset.v; $$("#nPri .chip", b).forEach((x) => x.classList.toggle("on", x === c)); }));
+    const drawPh = () => {
+      const has = img || (e.image && !removeImg);
+      $("#nPh", b).innerHTML = has ? `<div class="ph-wrap"><img id="nPrev" src="${img || "data:image/gif;base64,R0lGODlhAQABAAAAACw="}" alt=""><button type="button" id="nRm">×</button></div>` : `<div class="ph-add" id="nAdd">${ICON.cam.replace("<svg", '<svg width="26" height="26"')}<br>เพิ่มภาพ</div>`;
+      if (has && !img && e.image) API.call("getPhoto", { id: e.image }).then((s) => { const p = $("#nPrev", b); if (p && s) p.src = s; }).catch(() => {});
+      const a = $("#nAdd", b); if (a) a.onclick = () => $("#nImg", b).click();
+      const r = $("#nRm", b); if (r) r.onclick = () => { img = null; removeImg = true; drawPh(); };
+    };
+    drawPh();
+    $("#nImg", b).onchange = async (ev) => { const file = ev.target.files[0]; ev.target.value = ""; if (!file) return; try { img = await shrinkImage(file, 1280, 0.7); drawPh(); } catch (x) { toast("อ่านภาพไม่ได้", "bad"); } };
+    f.onsubmit = async (ev) => {
+      ev.preventDefault(); $$(".inp", f).forEach((x) => x.classList.remove("err"));
+      let bad = false; ["title", "body"].forEach((k) => { if (!f[k].value.trim()) { f[k].classList.add("err"); bad = true; } });
+      if (bad) return toast("กรุณากรอกหัวข้อและรายละเอียด", "bad");
+      const d = { id: n ? n.id : "", title: f.title.value.trim(), body: f.body.value.trim(), priority: pri, pinned: f.pinned.checked, audience: f.audience.value, expiresAt: f.expiresAt.value, image: img || "", removeImage: removeImg };
+      const btn = $("button[type=submit]", f); btn.disabled = true;
+      try { await API.call("saveNews", d); toast(n ? "แก้ไขประกาศแล้ว" : "ประกาศแล้ว", "ok"); close(); await loadNews(); after && after(); }
+      catch (x) { toast(x.message, "bad"); btn.disabled = false; }
+    };
+  });
+}
+async function newsReadsSheet(id) {
+  openSheet("ผู้รับทราบประกาศ", loadingHTML(), async (b) => {
+    try {
+      const r = await API.call("newsReads", { id });
+      const total = r.reads.length + r.pending.length;
+      b.innerHTML = `<div class="grid g2m" style="margin-bottom:12px"><div class="kpi"><div class="k">รับทราบแล้ว</div><div class="v">${num(r.reads.length)}</div><div class="s">จาก ${num(total)} คน</div></div><div class="kpi ${r.pending.length ? "alertk" : ""}"><div class="k">ยังไม่รับทราบ</div><div class="v">${num(r.pending.length)}</div><div class="s">คน</div></div></div>
+        ${r.pending.length ? `<div class="section-title">ยังไม่รับทราบ</div><div class="card" style="padding:6px 14px">${r.pending.map((u) => `<div class="rl"><b>${esc(fullName(u))}</b><span class="muted">${esc(u.callsign)} · ${esc(u.phone)}</span></div>`).join("")}</div>` : ""}
+        <div class="section-title">รับทราบแล้ว</div><div class="card" style="padding:6px 14px">${r.reads.length ? r.reads.map((x) => `<div class="rl"><b>${esc(x.userName)}</b><span class="muted">${fmtDT(x.at)}</span></div>`).join("") : `<div class="empty" style="padding:14px">ยังไม่มีผู้รับทราบ</div>`}</div>`;
+    } catch (e) { b.innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>`; }
+  });
+}
+// ประกาศด่วนที่ยังไม่รับทราบ: แสดงทันทีเมื่อเปิดแอป (ครั้งละ 1 ประกาศ)
+function showUrgentNews() {
+  const n = (S.news || []).find((x) => x.priority === "urgent" && !x.acked && !newsExpired(x) && !(S.urgentShown || []).includes(x.id));
+  if (!n || $(".overlay")) return;
+  (S.urgentShown = S.urgentShown || []).push(n.id);
+  openSheet("📢 ประกาศด่วน", newsCard(n, false), (b, close) => {
+    bindNewsCards(b, () => { close(); if (S.view === "news") viewNews($("#main")); setTimeout(showUrgentNews, 300); });
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /*  VIEW: Dashboard                                                    */
 /* ------------------------------------------------------------------ */
 async function viewDash(m) {
@@ -1354,7 +1498,7 @@ async function viewSettings(m) {
 }
 async function viewAudit(m) {
   m.innerHTML = loadingHTML(); const list = await API.call("listAudit");
-  const A = { create: "บันทึกตรวจยึด", case: "บันทึก ปจว./คืนรถ", cancel: "ยกเลิกรายการ", user: "จัดการผู้ใช้", register: "ขอใช้งาน", login: "เข้าสู่ระบบ", settings: "ตั้งค่า", seed: "ระบบ", sign: "ลงลายมือชื่อ" };
+  const A = { create: "บันทึกตรวจยึด", case: "บันทึก ปจว./คืนรถ", cancel: "ยกเลิกรายการ", user: "จัดการผู้ใช้", register: "ขอใช้งาน", login: "เข้าสู่ระบบ", settings: "ตั้งค่า", seed: "ระบบ", sign: "ลงลายมือชื่อ", news: "ข่าวสาร" };
   let q = "";
   m.innerHTML = `<h1 class="page">ประวัติการใช้งานระบบ</h1><p class="sub">บันทึกทุกการกระทำในระบบ แก้ไขหรือลบไม่ได้ เพื่อความโปร่งใสและตรวจสอบได้</p>
     <div class="card"><input class="inp" id="aq" placeholder="🔍 ค้นหาชื่อ เลขรายการ หรือรายละเอียด" style="margin-bottom:12px"><div class="tscroll" style="max-height:65vh"><table class="t"><thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>อ้างอิง</th><th>รายละเอียด</th></tr></thead><tbody id="ab"></tbody></table></div></div>`;
@@ -1371,7 +1515,8 @@ async function viewProfile(m) {
   const u = S.user; const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent); const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   m.innerHTML = `<h1 class="page">บัญชีผู้ใช้</h1><p class="sub">VIMS เวอร์ชัน ${APP_VERSION}${DEMO ? " · โหมดทดลอง" : ""}</p>
     <div class="card"><h3>ข้อมูลของฉัน</h3><dl class="dl"><dt>ชื่อ</dt><dd>${esc(fullName(u))}</dd><dt>นามเรียกขาน</dt><dd>${esc(u.callsign)}</dd><dt>โทรศัพท์</dt><dd>${esc(u.phone)}</dd>${u.position ? `<dt>ตำแหน่ง</dt><dd>${esc(u.position)}</dd>` : ""}<dt>บทบาท</dt><dd>${ROLE_LABEL[u.role]}</dd><dt>อนุมัติโดย</dt><dd>${esc(u.approvedBy || "-")}</dd></dl></div>
-    ${u.role === "admin" ? `<div class="card"><h3>เมนูผู้ดูแลระบบ</h3><div class="grid g2m"><button class="btn btn-ghost" data-go="queue">${ICON.inbox.replace("<svg", '<svg width="18" height="18"')} รอ ปจว.</button><button class="btn btn-ghost" data-go="settings">${ICON.gear.replace("<svg", '<svg width="18" height="18"')} ตั้งค่า</button><button class="btn btn-ghost" data-go="audit">${ICON.audit.replace("<svg", '<svg width="18" height="18"')} ประวัติระบบ</button><button class="btn btn-ghost" data-go="list">${ICON.search.replace("<svg", '<svg width="18" height="18"')} รายงาน</button></div></div>` : ""}
+    ${u.role === "admin" ? `<div class="card"><h3>เมนูผู้ดูแลระบบ</h3><div class="grid g2m"><button class="btn btn-ghost" data-go="users">${ICON.users.replace("<svg", '<svg width="18" height="18"')} ผู้ใช้งาน${(S.users || []).filter((x) => x.status === "pending").length ? ` (รออนุมัติ ${(S.users || []).filter((x) => x.status === "pending").length})` : ""}</button><button class="btn btn-ghost" data-go="queue">${ICON.inbox.replace("<svg", '<svg width="18" height="18"')} รอ ปจว.</button><button class="btn btn-ghost" data-go="settings">${ICON.gear.replace("<svg", '<svg width="18" height="18"')} ตั้งค่า</button><button class="btn btn-ghost" data-go="audit">${ICON.audit.replace("<svg", '<svg width="18" height="18"')} ประวัติระบบ</button><button class="btn btn-ghost" data-go="list">${ICON.search.replace("<svg", '<svg width="18" height="18"')} รายงาน</button></div></div>` : ""}
+    ${u.role === "investigator" ? `<div class="card"><h3>เมนูเพิ่มเติม</h3><div class="grid g2m"><button class="btn btn-ghost" data-go="dash">${ICON.dash.replace("<svg", '<svg width="18" height="18"')} แดชบอร์ด</button></div></div>` : ""}
     ${standalone ? "" : `<div class="card"><h3>ติดตั้งแอปบนมือถือ</h3>${installEvt ? `<button class="btn btn-gold btn-block" id="bInst">ติดตั้ง VIMS บนเครื่องนี้</button>` : isIOS ? `<p style="margin:0">iPhone / iPad: เปิดใน <b>Safari</b> → แตะปุ่ม <b>แชร์</b> (สี่เหลี่ยมมีลูกศรขึ้น) → <b>เพิ่มไปยังหน้าจอโฮม</b></p>` : `<p style="margin:0">Android: เปิดใน <b>Chrome</b> → เมนู ⋮ → <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b><br>คอมพิวเตอร์: กดไอคอนติดตั้งที่แถบที่อยู่ของ Chrome / Edge</p>`}</div>`}
     ${Outbox.list().length ? `<div class="card"><h3>ข้อมูลค้างส่ง</h3><p>มี ${Outbox.list().length} รายการที่บันทึกขณะออฟไลน์</p><button class="btn btn-gold" id="bSync2">ส่งตอนนี้</button></div>` : ""}
     ${DEMO ? `<div class="card"><h3>โหมดทดลอง</h3><p class="hint" style="margin-top:0">ล้างข้อมูลตัวอย่างและเริ่มใหม่</p><button class="btn btn-ghost" id="bReset">รีเซ็ตข้อมูลทดลอง</button></div>` : ""}
@@ -1395,10 +1540,12 @@ async function boot() {
   S.view = S.view || defaultView();
   render();
   Outbox.sync();
+  loadNews().then(showUrgentNews);
 }
 window.addEventListener("online", () => { S.online = true; if (S.user) { Outbox.sync(); render(); } });
 window.addEventListener("offline", () => { S.online = false; if (S.user) renderShell(); });
 setInterval(() => { if (S.online && S.user) Outbox.sync(); }, 60000);
+setInterval(() => { if (S.online && S.user && S.user.status === "active") loadNews().then(showUrgentNews); }, 180000);
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.VIMS_NO_SW) navigator.serviceWorker.register("sw.js").catch(() => {});
 boot();
 })();

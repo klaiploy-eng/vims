@@ -188,6 +188,22 @@ textarea.inp{min-height:76px;resize:vertical}
 .signame{font-weight:600;font-size:14px;margin-top:4px}
 .consent{background:var(--gold-100);border:1px solid var(--gold-300);border-radius:10px;padding:12px 14px;font-size:14.5px;line-height:1.65;margin-bottom:14px;color:#3b2a00}
 
+/* ---------- News ---------- */
+.news{background:#fff;border:1px solid #efe8e9;border-left:6px solid var(--gold-500);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 16px 14px;margin-bottom:14px}
+.news.urgent{border-left-color:var(--bad);background:#fffafa}
+.news.read{opacity:.92}
+.news-tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.ntag{font-size:12.5px;font-weight:700;padding:2px 9px;border-radius:999px;background:#f1ecec;color:var(--ink-2)}
+.ntag.urg{background:var(--bad);color:#fff}.ntag.new{background:var(--gold-500);color:var(--maroon-900)}.ntag.pin{background:var(--maroon-50);color:var(--maroon-700)}.ntag.exp{background:#eee;color:#777}
+.news-t{margin:2px 0 2px;font-size:18px;color:var(--maroon-800)}
+.news-m{font-size:13px;color:var(--ink-3);margin-bottom:8px}
+.news-b{white-space:pre-wrap;word-break:break-word;font-size:15.5px;line-height:1.65}
+.news-img{display:block;max-width:100%;max-height:360px;margin-top:10px;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;background:#eee;min-height:60px}
+.news-f{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}
+.ackd{color:var(--ok);font-weight:600;font-size:14px}
+.rl{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14.5px;flex-wrap:wrap}
+.rl:last-child{border-bottom:0}
+
 /* ---------- Toast ---------- */
 #toast{position:fixed;left:50%;top:calc(76px + var(--safe-t));transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .toast{background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:up .2s;max-width:90vw}
